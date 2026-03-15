@@ -3,6 +3,7 @@ import time
 from typing import List, Optional
 from src.core.theory import Scale, Note
 from src.core.generator import HarmonyGenerator
+from src.core.modulation import ModulationEngine
 from src.io.midi_client import MidiClient
 from src.io.osc_client import OscClient
 from src.agent.voice import Voice, VoiceParams
@@ -19,6 +20,8 @@ class Conductor:
         self.harmonic_complexity = 0 # 0=Triad, 1=7th, 2=9th, 3=11th
         self.current_chord_idx = 0
         self.steps_in_current_chord = 0
+        
+        self.modulation = ModulationEngine()
         
         # Initialize Voices
         self.voices: List[Voice] = [
@@ -65,6 +68,9 @@ class Conductor:
         print("Conductor Started")
         self.running = True
         
+        # Start Modulation Loop
+        asyncio.create_task(self.modulation_loop())
+        
         while self.running:
             start_time = time.perf_counter()
             
@@ -81,6 +87,26 @@ class Conductor:
             await asyncio.sleep(sleep_time)
             
         print("Conductor Stopped")
+
+    async def modulation_loop(self):
+        """Separate loop for high-speed modulation."""
+        print("Modulation Loop Started")
+        
+        while self.running:
+            # We need to access lfos, but modulation.lfos stores LFO objects
+            for lfo in self.modulation.lfos:
+                # Update LFO
+                # For sync mode, we use step_counter converted to beats
+                current_beat = self.step_counter / 4.0
+                val = lfo.update(self.tempo, current_beat)
+                
+                # Send OSC
+                # Only send if active
+                if lfo.params.active:
+                    self.osc.send_message(f"/global/lfo/{lfo.idx + 1}", val)
+                
+            # Run at ~30Hz (33ms)
+            await asyncio.sleep(0.033)
 
     async def process_step(self):
         """Generates and sends notes for the current step."""
@@ -144,6 +170,9 @@ class Conductor:
     def set_tempo(self, bpm: float):
         self.tempo = max(20.0, min(300.0, bpm))
         print(f"Tempo set to {self.tempo}")
+        
+    def update_osc_settings(self, ip: str, port: int):
+        self.osc.update_connection(ip, port)
 
     def update_voice_params(self, voice_index: int, mood: Optional[float] = None, 
                           velocity: Optional[int] = None, active: Optional[bool] = None,

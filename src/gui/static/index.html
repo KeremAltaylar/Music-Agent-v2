@@ -54,6 +54,46 @@
             box-shadow: 0 0 10px #00ffff;
         }
         .chord-name { font-size: 1.2em; font-weight: bold; margin-bottom: 5px; }
+        .modulation-panel {
+            background: #222;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        .mod-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+        }
+        .mod-card {
+            background: #444;
+            padding: 10px;
+            border-radius: 4px;
+            font-size: 0.8em;
+        }
+        .mod-visualizer {
+            width: 100%;
+            height: 30px;
+            background: #111;
+            margin-top: 5px;
+            position: relative;
+            overflow: hidden;
+        }
+        .mod-bar {
+            height: 100%;
+            background: #00ff00;
+            width: 0%;
+            transition: width 0.05s linear;
+        }
+        .mod-address {
+            font-family: monospace;
+            background: #000;
+            padding: 2px;
+            margin-top: 5px;
+            font-size: 0.9em;
+            color: #aaa;
+            cursor: pointer;
+        }
     </style>
 </head>
 <body>
@@ -64,6 +104,20 @@
             <button onclick="start()">Start</button>
             <button class="stop" onclick="stop()">Stop</button>
             <span id="status">Status: Idle</span>
+            <div style="float: right; font-size: 0.8em; display: flex; gap: 10px; align-items: center;">
+                <label>OSC Dest:</label>
+                <input type="text" id="osc-ip" value="127.0.0.1" style="width: 100px;">
+                <input type="number" id="osc-port" value="9000" style="width: 60px;">
+                <button onclick="updateOsc()" style="padding: 5px 10px; font-size: 0.9em;">Set</button>
+                <button onclick="testOsc()" style="padding: 5px 10px; font-size: 0.9em; background: #666;">Test</button>
+            </div>
+        </div>
+
+        <div class="modulation-panel">
+            <h3>Global Modulation Matrix (OSC)</h3>
+            <div class="mod-grid" id="mod-container">
+                <!-- Injected via JS -->
+            </div>
         </div>
 
         <div>
@@ -283,10 +337,104 @@
             });
         }
 
+        async function updateOsc() {
+            const ip = document.getElementById("osc-ip").value;
+            const port = document.getElementById("osc-port").value;
+            await fetch(`${API_URL}/control/osc?ip=${ip}&port=${port}`, { method: "POST" });
+            alert("OSC Settings Updated");
+        }
+
+        async function testOsc() {
+            await fetch(`${API_URL}/control/osc/test`, { method: "POST" });
+            alert("Sent test message to /test/connection");
+        }
+
+        async function updateModulation(idx, param, value) {
+            await fetch(`${API_URL}/control/modulation/${idx}?${param}=${value}`, { method: "POST" });
+        }
+
+        async function pollModulation() {
+            try {
+                const res = await fetch(`${API_URL}/status/modulation`);
+                const mods = await res.json();
+                renderModulation(mods);
+            } catch (e) {
+                // ignore
+            }
+            setTimeout(pollModulation, 50); // Faster poll for smooth viz
+        }
+
+        function renderModulation(mods) {
+            const container = document.getElementById("mod-container");
+            
+            mods.forEach((mod, idx) => {
+                let card = document.getElementById(`mod-card-${idx}`);
+                if (!card) {
+                    card = document.createElement("div");
+                    card.id = `mod-card-${idx}`;
+                    card.className = "mod-card";
+                    card.innerHTML = `
+                        <div><strong>LFO ${idx+1}</strong></div>
+                        <div class="mod-address" onclick="navigator.clipboard.writeText('/global/lfo/${idx+1}')">
+                            /global/lfo/${idx+1}
+                        </div>
+                        <div class="slider-container" style="margin-top:5px;">
+                            <label>Wave</label>
+                            <select onchange="updateModulation(${idx}, 'waveform', this.value)" id="mod-${idx}-wave">
+                                <option value="sine">Sine</option>
+                                <option value="triangle">Tri</option>
+                                <option value="saw">Saw</option>
+                                <option value="square">Square</option>
+                                <option value="noise">Noise</option>
+                            </select>
+                        </div>
+                        <div class="slider-container">
+                            <label>Mode</label>
+                            <select onchange="updateModulation(${idx}, 'mode', this.value)" id="mod-${idx}-mode">
+                                <option value="sync">Sync (Beats)</option>
+                                <option value="free">Free (Secs)</option>
+                            </select>
+                        </div>
+                        <div class="slider-container">
+                            <label>Period</label>
+                            <input type="number" step="0.1" id="mod-${idx}-period" 
+                                   onchange="updateModulation(${idx}, 'period', this.value)" style="width:50px">
+                        </div>
+                        <div class="mod-visualizer">
+                            <div class="mod-bar" id="mod-${idx}-bar"></div>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                }
+                
+                // Update Values
+                const wave = document.getElementById(`mod-${idx}-wave`);
+                if (document.activeElement !== wave) wave.value = mod.waveform;
+                
+                const mode = document.getElementById(`mod-${idx}-mode`);
+                if (document.activeElement !== mode) mode.value = mod.mode;
+                
+                const period = document.getElementById(`mod-${idx}-period`);
+                if (document.activeElement !== period) period.value = mod.period;
+                
+                // Update Viz
+                const bar = document.getElementById(`mod-${idx}-bar`);
+                bar.style.width = (mod.value * 100) + "%";
+            });
+        }
+
         async function pollStatus() {
             try {
                 const res = await fetch(`${API_URL}/status`);
                 state = await res.json();
+                
+                // Update OSC inputs only if not focused
+                const oscIp = document.getElementById("osc-ip");
+                if (document.activeElement !== oscIp) oscIp.value = state.osc_ip;
+                
+                const oscPort = document.getElementById("osc-port");
+                if (document.activeElement !== oscPort) oscPort.value = state.osc_port;
+                
                 renderProgression();
                 renderVoices();
             } catch (e) {
@@ -297,6 +445,7 @@
 
         // Initial start
         pollStatus();
+        pollModulation();
     </script>
 </body>
 </html>

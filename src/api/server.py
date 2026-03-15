@@ -28,6 +28,8 @@ async def get_index():
 async def get_status():
     return {
         "tempo": conductor.tempo,
+        "osc_ip": conductor.osc.ip,
+        "osc_port": conductor.osc.port,
         "scale": f"{conductor.scale.root_name} {conductor.scale.scale_type}",
         "step": conductor.step_counter % 16,
         "progression": [
@@ -86,10 +88,44 @@ async def set_complexity(level: int):
     conductor._update_voices_chord()
     return {"status": "updated", "complexity": conductor.harmonic_complexity}
 
+@app.post("/control/osc")
+async def update_osc(ip: str = "127.0.0.1", port: int = 9000):
+    conductor.update_osc_settings(ip, port)
+    return {"status": "updated", "ip": ip, "port": port}
+
+@app.post("/control/osc/test")
+async def test_osc():
+    conductor.osc.send_message("/test/connection", "Hello from Music Agent")
+    return {"status": "sent"}
+
 @app.post("/control/progression/duration/{idx}/{bars}")
 async def set_duration(idx: int, bars: int):
     if 0 <= idx < 8:
         conductor.chord_durations[idx] = max(1, bars) * 16
+    return {"status": "updated"}
+
+@app.get("/status/modulation")
+async def get_modulation():
+    return [
+        {
+            "idx": lfo.idx,
+            "value": lfo.current_value,
+            "active": lfo.params.active,
+            "waveform": lfo.params.waveform,
+            "mode": lfo.params.mode,
+            "period": lfo.params.period
+        }
+        for lfo in conductor.modulation.lfos
+    ]
+
+@app.post("/control/modulation/{idx}")
+async def update_modulation(idx: int, active: bool = None, waveform: str = None, mode: str = None, period: float = None):
+    if 0 <= idx < 8:
+        lfo = conductor.modulation.lfos[idx]
+        if active is not None: lfo.params.active = active
+        if waveform is not None: lfo.params.waveform = waveform
+        if mode is not None: lfo.params.mode = mode
+        if period is not None: lfo.params.period = period
     return {"status": "updated"}
 
 @app.post("/control/voice/{voice_idx}")
